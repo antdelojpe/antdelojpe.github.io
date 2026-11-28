@@ -157,19 +157,20 @@ const DEVOPS_LINUX = [
   {
     kind: "PRÁTICA", title: "Seu primeiro script",
     body: `<p>Um script é um arquivo com comandos que rodam em sequência. É a primeira forma de automação: o que você faz duas vezes à mão deve virar script.</p>
+           <p>No terminal abaixo já existe um <code>deploy.sh</code> na sua pasta. Leia com <code>cat</code>, dê a permissão de execução e rode com <code>./deploy.sh</code>.</p>
            <p>A linha <code>set -euo pipefail</code> faz o script parar no primeiro erro, em vez de seguir adiante em silêncio.</p>`,
     key: "Automatizar é o coração do DevOps: o próximo passo é rodar esse script em um pipeline de CI/CD.",
     cmd: { lines: [
-      { c: "cat > backup.sh <<'EOF'\n#!/usr/bin/env bash\nset -euo pipefail\n\norigem=\"$1\"\ndestino=\"backup-$(date +%F).tar.gz\"\ntar -czf \"$destino\" \"$origem\"\necho \"Backup criado: $destino\"\nEOF" },
-      { c: "chmod +x backup.sh" },
-      { c: "./backup.sh projetos", o: "Backup criado: backup-2026-11-28.tar.gz" }
+      { c: "cat deploy.sh", o: "#!/usr/bin/env bash\nset -euo pipefail\necho \"Iniciando deploy do app...\"\n..." },
+      { c: "chmod +x deploy.sh" },
+      { c: "./deploy.sh", o: "Iniciando deploy do app...\nBuild ok\nDeploy concluído com sucesso" }
     ] }
   }
 ];
 
 const TOPICS = {
   devops: [
-    { id: "linux-shell", title: "Linux e shell", ready: true, steps: DEVOPS_LINUX },
+    { id: "linux-shell", title: "Linux e shell", ready: true, terminal: true, steps: DEVOPS_LINUX },
     { id: "redes", title: "Redes (TCP/IP, DNS, HTTP, TLS)" },
     { id: "git", title: "Git e fluxo de branches" },
     { id: "automacao", title: "Automação com Python e Bash" },
@@ -180,5 +181,45 @@ const TOPICS = {
     { id: "gitops", title: "GitOps (Argo CD)" },
     { id: "nuvem", title: "Nuvem (GCP, AWS, Azure)" },
     { id: "seguranca", title: "Segredos e segurança na entrega" }
+  ]
+};
+
+/* Desafios com verificação automática, por passo (índice 0 = passo 1).
+   check(sh) recebe o shell simulado: sh.cwd, sh.env, sh.last, sh.history,
+   sh.procs, sh.read(caminho), sh.stat(caminho). Roda após cada comando. */
+const CHALLENGES = {
+  "devops/linux-shell": [
+    { prompt: "Descubra qual é o seu usuário no sistema.",
+      hint: "O comando é whoami.",
+      check: (sh) => /^\s*whoami\s*$/.test(sh.last.cmd) && sh.last.code === 0 },
+    { prompt: "Entre na pasta projetos e confirme onde você está com pwd.",
+      hint: "cd projetos e depois pwd. Pode juntar com &&.",
+      check: (sh) => sh.cwd === "/home/ana/projetos" && /\bpwd\b/.test(sh.last.cmd) },
+    { prompt: "Liste o conteúdo de /var/log.",
+      hint: "ls /var/log",
+      check: (sh) => /^\s*ls\b/.test(sh.last.cmd) && sh.last.code === 0 &&
+        (/\/var\/log\/?\s*$/.test(sh.last.cmd) || (sh.cwd === "/var/log" && /^\s*ls(\s+-\w+)?\s*$/.test(sh.last.cmd))) },
+    { prompt: "Mostre apenas as 3 últimas linhas do arquivo app.log (na sua pasta).",
+      hint: "tail -n 3 app.log",
+      check: (sh) => {
+        const t = sh.read("/home/ana/app.log"); if (!t) return false;
+        const l = t.replace(/\n$/, "").split("\n").slice(-3).join("\n");
+        return sh.last.out.trim() === l;
+      } },
+    { prompt: "O deploy.sh não é executável. Dê permissão de execução ao dono e confira com ls -l.",
+      hint: "chmod u+x deploy.sh (ou chmod +x deploy.sh) e depois ls -l deploy.sh",
+      check: (sh) => { const n = sh.stat("/home/ana/deploy.sh"); return !!n && n.m[2] === "x" && /\bls\b/.test(sh.last.cmd); } },
+    { prompt: "Quantas linhas do app.log contêm ERROR? Responda com um comando.",
+      hint: "grep ERROR app.log | wc -l (ou grep -c ERROR app.log)",
+      check: (sh) => /grep/.test(sh.last.cmd) && sh.last.out.trim() === "4" },
+    { prompt: "O processo python3 app.py travou (98% de CPU). Encontre o PID e encerre-o.",
+      hint: "ps aux | grep app.py  para achar o PID, depois  kill PID",
+      check: (sh) => !sh.procs.some((p) => p.pid === 1234) },
+    { prompt: "Crie a variável AMBIENTE com o valor prod e mostre o valor com echo.",
+      hint: "export AMBIENTE=prod  e depois  echo $AMBIENTE",
+      check: (sh) => sh.env.AMBIENTE === "prod" && /echo/.test(sh.last.cmd) && sh.last.out.trim() === "prod" },
+    { prompt: "Rode o deploy.sh. Se der Permission denied, corrija a permissão antes.",
+      hint: "chmod +x deploy.sh  e depois  ./deploy.sh",
+      check: (sh) => /^\s*\.\/deploy\.sh\s*$/.test(sh.last.cmd) && sh.last.code === 0 }
   ]
 };

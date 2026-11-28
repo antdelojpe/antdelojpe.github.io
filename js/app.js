@@ -65,12 +65,87 @@
         : `<div class="card soon"><h3>${esc(tp.title)}</h3><span class="badge">em breve</span></div>`).join("")}</div>`;
   }
 
-  function cmdBlock(cmd) {
+  function cmdBlock(cmd, canRun) {
     const raw = cmd.lines.map((l) => l.c).join("\n");
     const body = cmd.lines.map((l) =>
       `<span class="p">$ </span>${esc(l.c)}${l.o ? `\n<span class="c">${esc(l.o)}</span>` : ""}`).join("\n");
-    return `<div class="cmd"><div class="cmd-bar"><span>terminal</span>
-      <button class="copy" data-copy="${esc(raw)}">Copiar</button></div><pre>${body}</pre></div>`;
+    const run = canRun && !cmd.norun ? `<button class="copy run" data-run="${esc(raw)}">Executar ▶</button>` : "";
+    return `<div class="cmd"><div class="cmd-bar"><span>exemplo</span><span class="acts">${run}
+      <button class="copy" data-copy="${esc(raw)}">Copiar</button></span></div><pre>${body}</pre></div>`;
+  }
+
+  /* ---------- Terminal simulado e desafios ---------- */
+  let SH = window.Shell.create();
+  const chKey = (t, tp) => t + "/" + tp;
+  const chDone = (t, tp) => store.read()[chKey(t, tp) + "#c"] || [];
+
+  function termHTML() {
+    return `<section class="term" aria-label="Terminal simulado">
+      <div class="term-bar"><span>● terminal simulado · Linux</span><button class="copy" id="termReset">Reiniciar</button></div>
+      <div class="term-out" id="termOut" role="log" aria-live="polite"></div>
+      <form class="term-in" id="termForm" autocomplete="off"><label class="p" id="termPrompt" for="termIn"></label>
+        <input id="termIn" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Digite um comando"></form>
+      <p class="term-note">Simulação para estudo, não é um Linux real. Digite <code>help</code> para ver os comandos. Setas repetem comandos e Tab completa.</p>
+    </section>`;
+  }
+  function challengeHTML(ch, done) {
+    return `<div class="challenge${done ? " ok" : ""}" id="chal">
+      <div class="ch-head"><b>DESAFIO</b><span id="chStatus">${done ? "✓ concluído" : "tente no terminal abaixo"}</span></div>
+      <p>${esc(ch.prompt)}</p>
+      <button class="copy" id="chHint" type="button">Ver dica</button>
+      <p class="hint" id="chHintText" hidden>${esc(ch.hint)}</p></div>`;
+  }
+
+  function bindTerm(trackId, topicId, ch) {
+    const out = $("#termOut"), input = $("#termIn"), prompt = $("#termPrompt");
+    if (!out || !input) return;
+    const setPrompt = () => { prompt.textContent = SH.prompt(); };
+    const addLine = (c) => {
+      const d = document.createElement("div");
+      d.className = "l t-" + c.t; d.textContent = c.s.replace(/\n$/, "");
+      out.appendChild(d);
+    };
+    const redraw = () => { out.textContent = ""; SH.transcript.forEach(addLine); out.scrollTop = out.scrollHeight; setPrompt(); };
+    const history = { i: 0 };
+
+    function evaluate() {
+      if (!ch) return;
+      let ok = false;
+      try { ok = !!ch.check(SH); } catch (e) { ok = false; }
+      if (!ok) return;
+      const s = store.read(), k = chKey(trackId, topicId) + "#c", step = Number($("#chal").dataset.step);
+      s[k] = Array.from(new Set([...(s[k] || []), step])); store.write(s);
+      $("#chal").classList.add("ok"); $("#chStatus").textContent = "✓ concluído";
+    }
+    function exec(line) {
+      const before = SH.transcript.length;
+      SH.run(line);
+      if (SH.transcript.length <= before) redraw();
+      else SH.transcript.slice(before).forEach(addLine);
+      out.scrollTop = out.scrollHeight; setPrompt(); history.i = SH.history.length;
+      evaluate();
+    }
+    redraw(); history.i = SH.history.length;
+
+    $("#termForm").addEventListener("submit", (e) => { e.preventDefault(); const v = input.value; input.value = ""; exec(v); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp") { e.preventDefault(); if (history.i > 0) input.value = SH.history[--history.i] || ""; }
+      else if (e.key === "ArrowDown") { e.preventDefault(); history.i = Math.min(history.i + 1, SH.history.length); input.value = SH.history[history.i] || ""; }
+      else if (e.key === "Tab") {
+        e.preventDefault();
+        const r = SH.complete(input.value);
+        if (!r) return;
+        input.value = r.value;
+        if (r.list) addLine({ t: "note", s: r.list.join("  ") });
+      } else if (e.key === "l" && e.ctrlKey) { e.preventDefault(); SH.transcript.length = 0; redraw(); }
+      else if (e.key === "c" && e.ctrlKey) { e.preventDefault(); SH.transcript.push({ t: "cmd", s: SH.prompt() + input.value + "^C" }); input.value = ""; redraw(); }
+    });
+    out.addEventListener("click", () => { if (!getSelection().toString()) input.focus(); });
+    $("#termReset").addEventListener("click", () => { SH = window.Shell.create(); redraw(); history.i = 0; input.focus(); });
+    const hb = $("#chHint");
+    if (hb) hb.addEventListener("click", () => { const h = $("#chHintText"); h.hidden = !h.hidden; hb.textContent = h.hidden ? "Ver dica" : "Esconder dica"; });
+
+    window.__runInTerm = (lines) => lines.forEach((l) => { if (l.trim()) exec(l); });
   }
 
   function lesson(trackId, topicId, n) {
@@ -82,6 +157,7 @@
     markSeen(trackId, topicId, i);
     const seen = seenOf(trackId, topicId);
     const base = `#${trackId}/${topicId}/`;
+    const chal = (typeof CHALLENGES !== "undefined" && CHALLENGES[trackId + "/" + topicId] || [])[i - 1];
     main.innerHTML = `
       <div class="step-head"><span>PASSO ${i} / ${total}</span><span class="kind">${esc(s.kind)}</span></div>
       <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${i}"><i style="width:${(i / total) * 100}%"></i></div>
@@ -89,7 +165,8 @@
       <div class="body">${s.body}</div>
       ${s.svg ? `<div class="diagram">${s.svg}</div>` : ""}
       ${s.key ? `<div class="key"><b>IDEIA-CHAVE</b>${esc(s.key)}</div>` : ""}
-      ${s.cmd ? cmdBlock(s.cmd) : ""}
+      ${s.cmd ? cmdBlock(s.cmd, !!tp.terminal) : ""}
+      ${tp.terminal ? (chal ? challengeHTML(chal, chDone(trackId, topicId).includes(i)) : "") + termHTML() : ""}
       <div class="nav">
         <a class="btn" href="${base}${i - 1}" aria-disabled="${i === 1}">← Anterior</a>
         ${i < total
@@ -97,6 +174,10 @@
           : `<a class="btn primary" href="#${trackId}">Concluir ✓</a>`}
       </div>
       <div class="dots">${tp.steps.map((_, k) => `<a href="${base}${k + 1}" aria-label="Ir ao passo ${k + 1}" class="${k + 1 === i ? "on" : seen.includes(k + 1) ? "seen" : ""}"></a>`).join("")}</div>`;
+    if (tp.terminal) {
+      const c = $("#chal"); if (c) c.dataset.step = String(i);
+      bindTerm(trackId, topicId, chal);
+    }
   }
 
   /* Rotas: #  |  #trilha  |  #trilha/topico/passo */
@@ -111,7 +192,13 @@
 
   /* Eventos */
   document.addEventListener("click", (e) => {
-    const b = e.target.closest(".copy");
+    const r = e.target.closest("[data-run]");
+    if (r && window.__runInTerm) {
+      window.__runInTerm(r.getAttribute("data-run").split("\n"));
+      const t = $("#termIn"); if (t) { t.scrollIntoView({ block: "center" }); t.focus({ preventScroll: true }); }
+      return;
+    }
+    const b = e.target.closest(".copy[data-copy]");
     if (!b) return;
     const done = () => { b.textContent = "Copiado ✓"; setTimeout(() => (b.textContent = "Copiar"), 1500); };
     const text = b.getAttribute("data-copy");
